@@ -174,6 +174,11 @@ hoverZoom.prepareLink($el, [['https://a.jpg'], ['https://b.jpg']]); // Gallery -
 - **Seller Hub orders (#1855)**: Thumbnails sit inside `<button class="orders-image-control__ctrl">` with a sibling `<span class="orders-image-control__icon"><svg>` overlay that intercepts mouse events. Tag the `<button>` wrapper, not the `<img>`.
 - **URL normalization**: Strip `/thumbs/images/` → `/images/`, upgrade `/s-l\d+\./` → `/s-l1600.` (keeping original URL as fallback) and `$_N` → `$_32`.
 
+### Spotify (`plugins/spotify.js`)
+- **Covers never receive pointer events**: Cards (`[data-encore-id="card"]`) overlay the whole card with a transparent click layer (`…card__on-click`), and the cover `<img>` and its wrappers are `pointer-events: none`, so `mouseover` on the `<img>` never fires and `document.elementsFromPoint()` does not list it. `coverUnderPointer()` walks up from the event target to the nearest block holding a single cover and checks the pointer against that cover's rect; the capture-phase `_onCaptureMove` listener tags that block (and untags it when the pointer leaves the rect) before core's bubble-phase `documentMouseMove`.
+- **Rendition size is encoded in the url**: `https://i.scdn.co/image/<8-hex type><8-hex size code><24-hex id>`, with size codes specific to the image type (`ab67616d` track/album, `ab676161` artist, `ab67706f` playlist, `ab676563` episode, `ab676663` show). `fullSizeCodes` maps each type to its larger codes, largest first, so a missing rendition falls through to the next one; unknown types (`ab677570` avatars, `ab6742d3` artist banners, `mosaic.scdn.co` mosaics) are skipped.
+- **Token paths are signed-in only**: `getAccessToken()` reads a `<script>` holding `"accessToken"`, which anonymous pages do not have, so the `api-partner.spotify.com` handlers return early for signed-out visitors.
+
 ## Updating this file
 
 Keep this file a **living document**, updated in the same change as code that alters architecture or reveals a durable gotcha:

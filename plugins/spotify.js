@@ -21,70 +21,65 @@ hoverZoomPlugins.push({
             HZspotify = JSON.parse(HZspotify);
         }
 
-        // tracks images
-        // https://i.scdn.co/image/ab67616d00004851cac54fe481facfdaf078c323
-        $('img[src*="i.scdn.co/image/"]').one('mouseover', function() {
+        // Covers of tracks, albums, artists, playlists and podcasts embed their size in the url, so the
+        // full-size image derives from the thumbnail, without access token nor API call:
+        // thumbnail: https://i.scdn.co/image/ab67616d00004851ffe6955b65d9425f0cce4472 (64px)
+        // full size: https://i.scdn.co/image/ab67616d0000b273ffe6955b65d9425f0cce4472 (640px)
+        const fullSizeCodes = {
+            ab67616d: ['0000b273'],              // track & album covers
+            ab676161: ['0000e5eb'],              // artist images
+            ab67706f: ['00000004', '00000003'],  // playlist covers (1280px, else 640px)
+            ab676563: ['0000eeee'],              // episode covers
+            ab676663: ['0000382d']               // show covers
+        };
+        const reCover = /^https?:\/\/i\.scdn\.co\/image\/([0-9a-f]{8})([0-9a-f]{8})([0-9a-f]{24})/i;
 
-            const link = $(this);
-            let data = link.data();
-
-            if (data.hoverZoomMouseOver) return;
-            data.hoverZoomMouseOver = true;
-
-            if (access_token == undefined) {
-                access_token = getAccessToken();
-                if (access_token == undefined) return;
-            }
-
-            var trackId = undefined;
-
-            var track = link.siblings().find('a[href*="/track/"]')[0];
-            if (track) {
-                const href = track.href;
-                const re = /\/(track)\/([^\/\?]{1,})/;
-                const m = href.match(re);
-                if (m == null) return;
-                trackId = m[2];
-            }
-
-            track = HZspotify.albums[trackId]; // reuse cached data
-            if (track) {
-                displayPic(link, track.url, track.caption);
-                return;
-            }
-
-            const urlTrack = `https://api-partner.spotify.com/pathfinder/v1/query?operationName=getTrack&variables=%7B%22uri%22%3A%22spotify%3Atrack%3A${trackId}%22%7D&extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%22ae85b52abb74d20a4c331d4143d4772c95f34757bfa8c625474b912b9055b5c0%22%7D%7D`;
-            getImageTrack(link, urlTrack, trackId);
-
-        }).one('mouseleave', function () {
-            const link = $(this);
-            link.data().hoverZoomMouseOver = false;
-        });
-
-        function getImageTrack(link, url, trackId) {
-            chrome.runtime.sendMessage({action:'ajaxGet',
-                                        url:url,
-                                        headers:[{"header":"authorization", "value":"Bearer " + access_token}]
-                                       }, function (response) {
-                                            if (response == null) { return; }
-
-                                            try {
-                                                const j = JSON.parse(response);
-                                                var sources = j.data.trackUnion.albumOfTrack.coverArt.sources;
-                                                sources = sources.sort(sortWidth);
-                                                const imgUrl = sources[0].url;
-                                                const artist = j.data.trackUnion.firstArtist.items[0]?.profile.name;
-                                                const album = j.data.trackUnion.albumOfTrack?.name;
-                                                const year = j.data.trackUnion.albumOfTrack?.date.year;
-                                                const caption = `${album} - ${year} - ${artist}`;
-
-                                                HZspotify.albums[trackId] = { 'url':imgUrl, 'caption':caption };
-                                                sessionStorage.setItem('HZspotify', JSON.stringify(HZspotify));
-                                                displayPic(link, imgUrl, caption);
-                                            } catch { return undefined; }
-                                       }
-            );
+        function fullSizeSrc(img) {
+            const m = (img.currentSrc || img.src).match(reCover);
+            const codes = m && fullSizeCodes[m[1]];
+            // unknown image type, or largest rendition already displayed
+            if (!codes || m[2] === codes[0]) return undefined;
+            return codes.map((code) => `https://i.scdn.co/image/${m[1]}${code}${m[3]}`);
         }
+
+        // Cards put a transparent click layer on top of their cover, so the event target is seldom the
+        // image itself: find the cover of the block that received the event, provided the pointer is on it.
+        function coverUnderPointer(e) {
+            let block = e.target;
+            while (block && block.nodeType === 1) {
+                const covers = block.querySelectorAll('img[src*="i.scdn.co/image/"]');
+                if (covers.length) {
+                    // a block holding several covers cannot be tagged without zooming on a cover's neighbours
+                    const srcs = covers.length === 1 && fullSizeSrc(covers[0]);
+                    const r = covers[0].getBoundingClientRect();
+                    if (srcs && e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) {
+                        return { block: block, srcs: srcs };
+                    }
+                    return undefined;
+                }
+                block = block.parentNode;
+            }
+            return undefined;
+        }
+
+        // Capture phase, so that the cover is tagged before core handles the same mousemove
+        const self = this;
+        if (self._onCaptureMove) document.removeEventListener('mousemove', self._onCaptureMove, true);
+        self._onCaptureMove = function (e) {
+            const cover = coverUnderPointer(e);
+            const block = cover && cover.block;
+            if (self._block && self._block !== block) self._block.classList.remove('hoverZoomLink');
+            self._block = block;
+            if (!cover) return;
+
+            const data = $(block).data();
+            if (!data.hoverZoomSrc || data.hoverZoomSrc[0] !== cover.srcs[0]) {
+                data.hoverZoomSrc = cover.srcs;
+                data.hoverZoomSrcIndex = 0;
+            }
+            block.classList.add('hoverZoomLink');
+        };
+        document.addEventListener('mousemove', self._onCaptureMove, true);
 
         function getImageAlbum(link, url, albumId) {
             chrome.runtime.sendMessage({action:'ajaxGet',
